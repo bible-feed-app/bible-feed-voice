@@ -1,6 +1,7 @@
 # Reads one translation aloud, verse by verse, in parallel slices, and uploads it to Cloudflare R2.
 # Run: gh workflow run generate.yml -R bible-feed-app/bible-feed-voice -f translation=KJV [-f books=JOH -f slices=2]
-# Safe to rerun: verses already uploaded are skipped.
+#      [-f after=RV1909,WEB]   then reads those whole Bibles one after another (each run starts the next one).
+# Safe to rerun: verses already uploaded are skipped. Cancelling a run stops the chain.
 name: Generate verse audio
 on:
   workflow_dispatch:
@@ -14,6 +15,9 @@ on:
       slices:
         description: "Parallel slices"
         default: "60"
+      after:
+        description: "Whole Bibles to read next, one run each, comma-separated (e.g. RV1909,WEB)"
+        default: ""
 run-name: "Verse audio ${{ inputs.translation }} ${{ inputs.books }}"
 permissions:
   contents: read
@@ -57,3 +61,19 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           BOOKS: ${{ inputs.books }}
         run: python gen.py "${{ inputs.translation }}" ${{ matrix.slice }} ${{ inputs.slices }}
+  next:
+    needs: slice
+    if: ${{ !cancelled() && inputs.after != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next Bible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AFTER: ${{ inputs.after }}
+        run: |
+          first="${AFTER%%,*}"; rest=""
+          [[ "$AFTER" == *,* ]] && rest="${AFTER#*,}"
+          gh workflow run generate.yml -R "$GITHUB_REPOSITORY" -f translation="$first" -f after="$rest"
+          echo "started $first, then: ${rest:-nothing}"
