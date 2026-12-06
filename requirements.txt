@@ -1,0 +1,5 @@
+kokoro-onnx==0.4.7
+phonemizer-fork==3.3.1  # app.py reuses its internal _phonemize
+espeakng-loader==0.2.4
+soundfile>=0.12
+numpy<3
