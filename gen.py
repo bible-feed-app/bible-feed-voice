@@ -4,7 +4,8 @@ verse.split(' '), like the app's Bible tab). Runs on GitHub Actions (.github/wor
 translation in parallel; also runs anywhere with the same env.
 
 Usage: python gen.py <TRANSLATION> <slice> <slices>
-Env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (bucket bible-feed-audio).
+Env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (bucket bible-feed-audio); BOOKS (optional, e.g. "JOH,PSA":
+only those books, to make the most-read ones first).
 Prints one line per chapter. Verses already in the bucket are skipped, so a rerun only makes what is missing.
 """
 import json
@@ -30,8 +31,9 @@ s3 = boto3.client(
 
 # Every chapter with its non-empty verses, in Bible order; slice <part> of <parts> by verse count.
 lang, books = app.BIBLES[tr]
+only = {b.strip() for b in os.environ.get("BOOKS", "").split(",") if b.strip()}
 chapters = [(b, ci, [vi for vi, t in enumerate(ch, 1) if t.strip()]) for b, chs in books.items()
-            for ci, ch in enumerate(chs, 1)]
+            for ci, ch in enumerate(chs, 1) if not only or b in only]
 total = sum(len(v) for _, _, v in chapters)
 mine, before = [], 0
 for c in chapters:

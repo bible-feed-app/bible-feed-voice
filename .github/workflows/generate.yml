@@ -1,5 +1,5 @@
-# Reads one translation aloud, verse by verse, in 60 parallel slices, and uploads it to Cloudflare R2.
-# Run: Actions > Generate verse audio > Run workflow (or: gh workflow run generate.yml -f translation=KJV).
+# Reads one translation aloud, verse by verse, in parallel slices, and uploads it to Cloudflare R2.
+# Run: gh workflow run generate.yml -R bible-feed-app/bible-feed-voice -f translation=KJV [-f books=JOH -f slices=2]
 # Safe to rerun: verses already uploaded are skipped.
 name: Generate verse audio
 on:
@@ -8,19 +8,32 @@ on:
       translation:
         description: "KJV, WEB, DRA, WEBC, RV1909 or BLL"
         required: true
-run-name: "Verse audio ${{ inputs.translation }}"
+      books:
+        description: "Only these books, comma-separated codes (e.g. JOH,PSA); empty = the whole Bible"
+        default: ""
+      slices:
+        description: "Parallel slices"
+        default: "60"
+run-name: "Verse audio ${{ inputs.translation }} ${{ inputs.books }}"
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      slices: ${{ steps.p.outputs.slices }}
+    steps:
+      - id: p
+        run: echo "slices=$(python3 -c 'import json; print(json.dumps(list(range(int("${{ inputs.slices }}")))))')" >> "$GITHUB_OUTPUT"
   slice:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
       max-parallel: 20
       matrix:
-        slice: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-                30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+        slice: ${{ fromJSON(needs.plan.outputs.slices) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,4 +55,5 @@ jobs:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: python gen.py "${{ inputs.translation }}" ${{ matrix.slice }} 60
+          BOOKS: ${{ inputs.books }}
+        run: python gen.py "${{ inputs.translation }}" ${{ matrix.slice }} ${{ inputs.slices }}
