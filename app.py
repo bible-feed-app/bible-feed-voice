@@ -58,7 +58,7 @@ KEY = os.environ.get("VOICE_KEY", "")
 MODEL_FILE = os.environ.get("MODEL_FILE", "kokoro-v1.0.onnx")  # Cloud Run: kokoro-v1.0.int8.onnx (2.5x faster on CPU)
 SPEED = 0.92  # as narrate.py: slightly slow, calm
 BITRATE = "32k"  # AAC-LC, mono 24 kHz speech: all 6 Bibles (~8 GB) fit in R2's free 10 GB
-VOICES = {"en": ("am_michael", "en-us"), "es": ("em_alex", "es")}
+VOICES = {"en": ("am_michael", "en-us"), "es": ("em_alex", "es"), "pt": ("pm_alex", "pt-br")}
 
 MAX_GB = 6.0  # safety net for a long-running server: rebuild the model past this much memory
 
