@@ -10,6 +10,9 @@ GET /make/<TRANSLATION>/<BOOK>/<chapter>/<verse>    header X-Key: <VOICE_KEY>   
   reads the verse and uploads <...>.m4a and <...>.json straight to R2 (bucket bible-feed-audio, key bible/TR/BOOK/ch/v),
   then answers 200 {"made": true|false, "ms": ...} (false = it was already there). 404 no such verse.
   Needs R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
+GET /make/content/<lang>/<id>                       header X-Key: <VOICE_KEY>   (a story slide or feed post)
+  same for the app's narrated content (en, es, pt): reads the text of item <id> from content/<lang>.json.gz (exported
+  from the app by test/narration_texts_test.dart) into R2 key content/<lang>/<id>. 404 unknown item.
 GET /health  -> "ok" (also wakes the server)
 
 The text comes from the app's own Bible files (bibles/*.json.gz), so the words and their count match the Bible tab
@@ -92,6 +95,9 @@ for f in sorted((HERE / "bibles").glob("*.json.gz")):
     d = json.load(gzip.open(f))
     BIBLES[d["id"]] = (d["lang"], {b["c"]: b["ch"] for b in d["books"]})
 
+# The app's narrated story slides and feed posts, {lang: {id: text}}: only these texts are ever read for content.
+CONTENT = {f.name.split(".")[0]: json.load(gzip.open(f)) for f in sorted((HERE / "content").glob("*.json.gz"))}
+
 
 def spoken(text: str) -> str:
     """What the voice reads: the verse without editorial marks."""
@@ -130,6 +136,11 @@ def verse(tr: str, book: str, ch: int, v: int):
         return None
     if not text.strip() or ch < 1 or v < 1:
         return None
+    return speak(text, lang)
+
+
+def speak(text: str, lang: str):
+    """(audio m4a bytes, timings dict) for text in lang: one timing per item of text.split(' '), like the app's words."""
     voice, espeak = VOICES[lang]
     global kokoro
     with lock:
@@ -158,6 +169,7 @@ def verse(tr: str, book: str, ch: int, v: int):
 
 
 PATH = re.compile(r"^/(verse|make)/([A-Z0-9]+)/([1-3A-Z]{3})/(\d{1,3})/(\d{1,3})$")
+CONTENT_PATH = re.compile(r"^/make/content/([a-z]{2})/([a-z0-9_]+)$")
 _r2 = None
 
 
@@ -181,11 +193,16 @@ def stored(key: str) -> bool:
 
 def make(tr: str, book: str, ch: int, v: int):
     """Reads the verse into R2 unless both files are there already. True made, False already there, None no such verse."""
-    base = f"bible/{tr}/{book}/{ch}/{v}"
+    return make_at(f"bible/{tr}/{book}/{ch}/{v}", lambda: verse(tr, book, ch, v))
+
+
+def make_at(base: str, produce):
+    """Uploads produce() (audio, timings) to R2 as base.m4a + base.json unless both are there already.
+    True made, False already there, None when produce() has nothing to read."""
     if stored(base + ".json") and stored(base + ".m4a"):
         return False
     t0 = time.time()
-    r = verse(tr, book, ch, v)
+    r = produce()
     if r is None:
         return None
     audio, timings = r
@@ -211,6 +228,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         if self.path in ("/", "/health"):
             return self._send(200, b"ok")
+        c = CONTENT_PATH.match(self.path)
+        if c:
+            text = CONTENT.get(c[1], {}).get(c[2])
+            if not text or c[1] not in VOICES:
+                return self._send(404, b"not found")
+            if KEY and self.headers.get("X-Key") != KEY:
+                return self._send(401, b"unauthorized")
+            t0 = time.time()
+            with make_lock:
+                made = make_at(f"content/{c[1]}/{c[2]}", lambda: speak(text, c[1]))
+            ms = round((time.time() - t0) * 1000)
+            print(f"MAKE content {c[1]} {c[2]} made={made} in {ms} ms", flush=True)
+            return self._send(200, json.dumps({"made": made, "ms": ms}).encode(), "application/json")
         m = PATH.match(self.path)
         if not m or m[2] not in BIBLES:
             return self._send(404, b"not found")
@@ -246,6 +276,6 @@ if __name__ == "__main__":
             f for f in ("avx2", "avx512f", "avx512_vnni", "avx_vnni") if f in info.split())
     except (OSError, TypeError):
         quota = "?"
-    print(f"voice server on :{port}, bibles {sorted(BIBLES)}, model {MODEL_FILE}, cpu_count {os.cpu_count()}, "
+    print(f"voice server on :{port}, bibles {sorted(BIBLES)}, content {[(k, len(v)) for k, v in CONTENT.items()]}, model {MODEL_FILE}, cpu_count {os.cpu_count()}, "
           f"cpu {quota}, ORT_THREADS {os.environ.get('ORT_THREADS', '0')}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
